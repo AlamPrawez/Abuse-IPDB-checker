@@ -116,7 +116,7 @@ function handleCheck(req, res, reqUrl) {
 const server = http.createServer((req, res) => {
     const reqUrl = new URL(req.url, `http://${req.headers.host}`);
 
-    if (reqUrl.pathname === '/check') {
+    if (reqUrl.pathname === '/check' || reqUrl.pathname === '/api/check') {
         handleCheck(req, res, reqUrl);
         return;
     }
