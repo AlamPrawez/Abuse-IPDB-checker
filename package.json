@@ -1,0 +1,21 @@
+
+{
+  "name": "abuseipdb-checker",
+  "version": "1.0.0",
+  "description": "Batch IP reputation checker against the AbuseIPDB API, with a browser UI and a same-origin proxy server.",
+  "main": "server.js",
+  "scripts": {
+    "build:css": "tailwindcss -i ./src/input.css -o ./public/styles.css --minify",
+    "watch:css": "tailwindcss -i ./src/input.css -o ./public/styles.css --watch",
+    "prestart": "npm run build:css",
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=14"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "tailwindcss": "^3.4.19"
+  }
+}
+

@@ -1,0 +1,948 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AbuseIPDB Batch Checker</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body class="min-h-screen py-8 px-5 pb-20">
+<div class="max-w-[980px] mx-auto">
+
+  <header class="mb-7 border-b border-linesoft pb-5">
+    <p class="font-mono text-[11px] tracking-[0.14em] uppercase text-amber mb-2">// batch ip reputation lookup</p>
+    <h1 class="text-2xl font-semibold mb-1.5 tracking-tight">AbuseIPDB checker</h1>
+    <p class="text-dim text-[13.5px] leading-relaxed max-w-[640px]">
+      Checks a range or list of IPs against AbuseIPDB's abuse confidence database through this app's own backend. Every lookup is authenticated and logged server-side, so no credential is ever visible in the page, in your browser history, or to anyone else who opens this app.
+    </p>
+  </header>
+
+  <div class="panel">
+    <p class="panel-title"><span class="panel-dot"></span>targets</p>
+
+    <div class="flex gap-1.5 mb-3.5">
+      <button type="button" class="mode-tab active" data-mode="range">IP range</button>
+      <button type="button" class="mode-tab" data-mode="list">IP list</button>
+    </div>
+
+    <div class="mode-pane active" id="pane-range">
+      <div class="grid grid-cols-[2fr_1fr_1fr] gap-3 max-[640px]:grid-cols-1">
+        <div>
+          <label for="baseIp">Base (first 3 octets)</label>
+          <input type="text" id="baseIp" class="field-input" placeholder="150.107.106" value="150.107.106">
+        </div>
+        <div>
+          <label for="startOctet">Start octet</label>
+          <input type="number" id="startOctet" class="field-input" min="0" max="255" value="0">
+        </div>
+        <div>
+          <label for="endOctet">End octet</label>
+          <input type="number" id="endOctet" class="field-input" min="0" max="255" value="255">
+        </div>
+      </div>
+      <p class="field-hint">Generates base.START through base.END — e.g. 150.107.106.0 through 150.107.106.255.</p>
+    </div>
+
+    <div class="mode-pane" id="pane-list">
+      <label for="ipList">One IP per line</label>
+      <textarea id="ipList" class="field-textarea" placeholder="8.8.8.8&#10;1.1.1.1&#10;150.107.106.1"></textarea>
+    </div>
+
+    <div class="grid grid-cols-2 gap-4 mt-4 max-[640px]:grid-cols-1">
+      <div>
+        <label for="maxAge">Max age (days)</label>
+        <input type="number" id="maxAge" class="field-input" min="1" max="365" value="30">
+      </div>
+      <div>
+        <label for="delay">Delay between requests (ms)</label>
+        <input type="number" id="delay" class="field-input" min="0" max="5000" value="300">
+      </div>
+    </div>
+
+    <div class="flex items-center gap-3 mt-1 flex-wrap">
+      <button type="button" class="btn-run" id="runBtn">Run check</button>
+      <button type="button" class="btn-ghost" id="stopBtn" disabled>Stop</button>
+      <span class="status-line" id="statusLine"></span>
+    </div>
+
+    <div class="progress-track" id="progressTrack">
+      <div class="progress-fill" id="progressFill"></div>
+    </div>
+
+    <div class="notice-box" id="errorBox"></div>
+  </div>
+
+  <div class="panel">
+    <div class="flex justify-between items-center mb-3.5 flex-wrap gap-2.5">
+      <p class="panel-title !mb-0"><span class="panel-dot"></span>results</p>
+      <div class="flex items-center gap-3.5">
+        <span class="results-count" id="resultsCount"><b>0</b> checked</span>
+        <button type="button" class="btn-ghost" id="downloadBtn" disabled>Download CSV</button>
+      </div>
+    </div>
+
+    <div class="filter-bar">
+      <label>Show</label>
+      <div class="seg" id="filterSeg">
+        <button type="button" class="seg-btn active" data-filter="all">All</button>
+        <button type="button" class="seg-btn" data-filter="blocked">Blocked</button>
+        <button type="button" class="seg-btn" data-filter="clean">Clean</button>
+      </div>
+      <label for="thresholdInput">Threshold ≥</label>
+      <input type="number" id="thresholdInput" class="filter-number" min="0" max="100" value="25">
+      <label for="ipFilter" class="ml-auto">Search</label>
+      <input type="text" id="ipFilter" class="field-input w-40" placeholder="Filter by IP…">
+    </div>
+
+    <div id="resultsArea">
+      <div class="empty-state">
+        <div class="font-mono text-3xl text-line mb-2.5">···</div>
+        No results yet — set your targets above, then run the check.
+      </div>
+    </div>
+  </div>
+
+  <footer class="mt-6 text-[11.5px] text-dim text-center leading-relaxed">
+    Every lookup is relayed through this app's own <code class="field-code">/check</code> endpoint straight to the official AbuseIPDB APIv2 — please respect their rate limits (1,000 requests/day on the free tier).
+  </footer>
+
+</div>
+
+<script>
+(function(){
+  let results = [];
+  let running = false;
+  let stopRequested = false;
+  let sortState = { key: 'ip', dir: 1 };
+  let filterState = { mode: 'all', search: '' };
+
+  const $ = id => document.getElementById(id);
+  const runBtn = $('runBtn');
+  const stopBtn = $('stopBtn');
+  const statusLine = $('statusLine');
+  const progressTrack = $('progressTrack');
+  const progressFill = $('progressFill');
+  const errorBox = $('errorBox');
+  const resultsArea = $('resultsArea');
+  const resultsCount = $('resultsCount');
+  const downloadBtn = $('downloadBtn');
+  const thresholdInput = $('thresholdInput');
+  const ipFilter = $('ipFilter');
+
+  document.querySelectorAll('#filterSeg button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#filterSeg button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      filterState.mode = btn.dataset.filter;
+      renderTable();
+    });
+  });
+  thresholdInput.addEventListener('input', renderTable);
+  ipFilter.addEventListener('input', () => {
+    filterState.search = ipFilter.value.trim();
+    renderTable();
+  });
+
+  document.querySelectorAll('.mode-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.mode-tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.mode-pane').forEach(p => p.classList.remove('active'));
+      tab.classList.add('active');
+      $('pane-' + tab.dataset.mode).classList.add('active');
+    });
+  });
+
+  function getActiveMode(){
+    return document.querySelector('.mode-tab.active').dataset.mode;
+  }
+
+  function buildTargetList(){
+    const mode = getActiveMode();
+    if (mode === 'list') {
+      return $('ipList').value
+        .split('\n')
+        .map(s => s.trim())
+        .filter(Boolean);
+    }
+    const base = $('baseIp').value.trim().replace(/\.$/, '');
+    const start = parseInt($('startOctet').value, 10);
+    const end = parseInt($('endOctet').value, 10);
+    if (!base || isNaN(start) || isNaN(end)) return [];
+    const ips = [];
+    const lo = Math.min(start, end), hi = Math.max(start, end);
+    for (let i = lo; i <= hi; i++) ips.push(base + '.' + i);
+    return ips;
+  }
+
+  function scoreClass(score){
+    if (score === null || score === undefined || isNaN(score)) return '';
+    if (score >= 75) return 'score-high';
+    if (score >= 25) return 'score-mid';
+    return 'score-low';
+  }
+
+  function showError(html){
+    errorBox.innerHTML = html;
+    errorBox.classList.add('show');
+  }
+  function clearError(){
+    errorBox.classList.remove('show');
+    errorBox.innerHTML = '';
+  }
+
+  function emptyStateHtml(message){
+    return `<div class="empty-state"><div class="font-mono text-3xl text-line mb-2.5">···</div>${message}</div>`;
+  }
+
+  function renderTable(){
+    if (results.length === 0) {
+      resultsArea.innerHTML = emptyStateHtml('No results yet — set your targets above, then run the check.');
+      downloadBtn.disabled = true;
+      resultsCount.innerHTML = '<b>0</b> checked';
+      return;
+    }
+
+    const threshold = Math.max(0, Math.min(100, parseInt(thresholdInput.value, 10) || 0));
+    const search = filterState.search.toLowerCase();
+
+    const filtered = results.filter(r => {
+      if (search && !r.ip.toLowerCase().includes(search)) return false;
+      if (filterState.mode === 'all') return true;
+      if (r.error) return false;
+      const s = Number(r.score) || 0;
+      if (filterState.mode === 'blocked') return s >= threshold;
+      if (filterState.mode === 'clean') return s < threshold;
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      resultsArea.innerHTML = emptyStateHtml('No rows match the current filter.');
+      downloadBtn.disabled = false;
+      const flagged = results.filter(r => !r.error && Number(r.score) >= threshold).length;
+      resultsCount.innerHTML = `<b>${results.length}</b> checked · <b>${flagged}</b> ≥ ${threshold} · <b>0</b> shown`;
+      return;
+    }
+
+    const sorted = [...filtered].sort((a, b) => {
+      let av = a[sortState.key], bv = b[sortState.key];
+      if (sortState.key === 'score' || sortState.key === 'totalReports') {
+        av = av === null ? -1 : Number(av);
+        bv = bv === null ? -1 : Number(bv);
+        return (av - bv) * sortState.dir;
+      }
+      av = (av || '').toString();
+      bv = (bv || '').toString();
+      return av.localeCompare(bv) * sortState.dir;
+    });
+
+    const cols = [
+      ['ip', 'IP'], ['score', 'Score'], ['country', 'Country'],
+      ['usageType', 'Usage type'], ['isp', 'ISP'], ['domain', 'Domain'], ['totalReports', 'Reports']
+    ];
+
+    let html = '<div class="table-scroll"><table class="data-table"><thead><tr>';
+    cols.forEach(([key, label]) => {
+      const arrow = sortState.key === key ? (sortState.dir === 1 ? '▲' : '▼') : '';
+      html += `<th data-key="${key}">${label}<span class="opacity-40 ml-1 text-[10px]">${arrow}</span></th>`;
+    });
+    html += '</tr></thead><tbody>';
+
+    sorted.forEach(r => {
+      if (r.error) {
+        html += `<tr><td class="text-ink">${r.ip}</td><td colspan="6" class="text-red italic">${r.error}</td></tr>`;
+        return;
+      }
+      html += `<tr>
+        <td class="text-ink">${r.ip}</td>
+        <td><span class="score-badge ${scoreClass(r.score)}">${r.score}</span></td>
+        <td class="text-dim">${r.country || '—'}</td>
+        <td class="text-dim">${r.usageType || '—'}</td>
+        <td class="text-dim">${r.isp || '—'}</td>
+        <td class="text-dim">${r.domain || '—'}</td>
+        <td class="text-dim">${r.totalReports ?? '—'}</td>
+      </tr>`;
+    });
+    html += '</tbody></table></div>';
+    resultsArea.innerHTML = html;
+
+    document.querySelectorAll('thead th').forEach(th => {
+      th.addEventListener('click', () => {
+        const key = th.dataset.key;
+        if (sortState.key === key) sortState.dir *= -1;
+        else { sortState.key = key; sortState.dir = 1; }
+        renderTable();
+      });
+    });
+
+    downloadBtn.disabled = false;
+    const flagged = results.filter(r => !r.error && Number(r.score) >= threshold).length;
+    resultsCount.innerHTML = `<b>${results.length}</b> checked · <b>${flagged}</b> ≥ ${threshold} · <b>${filtered.length}</b> shown`;
+  }
+
+  async function checkIp(ip, maxAge){
+    const url = new URL('/check', window.location.origin);
+    url.searchParams.set('ipAddress', ip);
+    url.searchParams.set('maxAgeInDays', maxAge);
+    const resp = await fetch(url.toString(), {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' }
+    });
+    if (!resp.ok) {
+      let msg = 'HTTP ' + resp.status;
+      try {
+        const j = await resp.json();
+        if (j.errors && j.errors[0]) msg = j.errors[0].detail || msg;
+        else if (j.error) msg = j.error;
+      } catch(e){}
+      throw new Error(msg);
+    }
+    const data = await resp.json();
+    const d = data.data || {};
+    return {
+      ip,
+      score: d.abuseConfidenceScore ?? null,
+      country: d.countryCode ?? '',
+      usageType: d.usageType ?? '',
+      isp: d.isp ?? '',
+      domain: d.domain ?? '',
+      totalReports: d.totalReports ?? null
+    };
+  }
+
+  function sleep(ms){ return new Promise(res => setTimeout(res, ms)); }
+
+  async function runChecks(){
+    clearError();
+
+    const targets = buildTargetList();
+    if (targets.length === 0) { showError('No IPs to check — fill in a range or paste a list.'); return; }
+    if (targets.length > 500) {
+      showError(`That's ${targets.length} IPs. AbuseIPDB's free tier allows 1,000 requests/day — narrow the range or list before running such a large batch.`);
+      return;
+    }
+
+    const maxAge = parseInt($('maxAge').value, 10) || 30;
+    const delay = Math.max(0, parseInt($('delay').value, 10) || 0);
+
+    results = [];
+    renderTable();
+    running = true;
+    stopRequested = false;
+    runBtn.disabled = true;
+    stopBtn.disabled = false;
+    progressTrack.classList.add('show');
+
+    let corsFailureCount = 0;
+
+    for (let i = 0; i < targets.length; i++) {
+      if (stopRequested) break;
+      const ip = targets[i];
+      statusLine.textContent = `Checking ${ip} (${i + 1}/${targets.length})`;
+      progressFill.style.width = Math.round(((i) / targets.length) * 100) + '%';
+
+      try {
+        const r = await checkIp(ip, maxAge);
+        results.push(r);
+      } catch (err) {
+        const isNetworkErr = err instanceof TypeError;
+        if (isNetworkErr) corsFailureCount++;
+        results.push({ ip, error: isNetworkErr ? 'Blocked / unreachable' : err.message });
+      }
+      renderTable();
+
+      if (corsFailureCount >= 3) {
+        showError(`Every request so far has failed to reach this app's own <code class="field-code">/check</code> endpoint. If you're running this locally, make sure you started it with <code class="field-code">npm start</code> (not just opened the HTML file directly) — the server needs to be running to handle requests.`);
+        break;
+      }
+      if (i < targets.length - 1 && delay > 0) await sleep(delay);
+    }
+
+    progressFill.style.width = '100%';
+    running = false;
+    runBtn.disabled = false;
+    stopBtn.disabled = true;
+    statusLine.textContent = stopRequested ? `Stopped at ${results.length} of ${targets.length}` : `Done — ${results.length} checked`;
+    setTimeout(() => progressTrack.classList.remove('show'), 800);
+  }
+
+  function downloadCsv(){
+    const cols = ['ip','score','country','usageType','isp','domain','totalReports','error'];
+    const header = 'IP,AbuseConfidenceScore,Country,UsageType,ISP,Domain,TotalReports,Error';
+    const lines = [header];
+    results.forEach(r => {
+      lines.push(cols.map(c => {
+        const v = r[c];
+        const s = (v === undefined || v === null) ? '' : String(v);
+        return '"' + s.replace(/"/g, '""') + '"';
+      }).join(','));
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'abuse_report.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  runBtn.addEventListener('click', runChecks);
+  stopBtn.addEventListener('click', () => { stopRequested = true; });
+  downloadBtn.addEventListener('click', downloadCsv);
+})();
+</script>
+</body>
+</html>
+
+
+
+
+
+
+<!-- <!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AbuseIPDB Batch Checker</title>
+<style>
+  :root{
+    --bg: #0b0f14;
+    --panel: #121821;
+    --panel-2: #161d28;
+    --border: #232c3a;
+    --border-soft: #1b2330;
+    --text: #dbe4f0;
+    --text-dim: #7c8aa0;
+    --amber: #f0a824;
+    --amber-dim: #a97a25;
+    --teal: #2fc7ae;
+    --red: #e05a4e;
+    --green: #4caf6e;
+    --mono: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
+    --sans: 'Inter', -apple-system, sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    background:
+      radial-gradient(ellipse at top left, #101722 0%, transparent 55%),
+      var(--bg);
+    color:var(--text);
+    font-family:var(--sans);
+    padding:32px 20px 80px;
+    min-height:100vh;
+  }
+  .wrap{max-width:980px;margin:0 auto;}
+
+  header{margin-bottom:28px;border-bottom:1px solid var(--border-soft);padding-bottom:20px;}
+  .eyebrow{
+    font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;
+    color:var(--amber);margin:0 0 8px;
+  }
+  h1{font-size:26px;font-weight:600;margin:0 0 6px;letter-spacing:-.01em;}
+  .sub{color:var(--text-dim);font-size:13.5px;margin:0;line-height:1.5;max-width:640px;}
+
+  .panel{
+    background:var(--panel);
+    border:1px solid var(--border);
+    border-radius:10px;
+    padding:22px;
+    margin-bottom:20px;
+  }
+  .panel-title{
+    font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;
+    color:var(--text-dim);margin:0 0 16px;display:flex;align-items:center;gap:8px;
+  }
+  .panel-title .dot{width:6px;height:6px;border-radius:50%;background:var(--teal);display:inline-block;}
+
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px;}
+  @media (max-width:640px){.row{grid-template-columns:1fr;}}
+
+  label{
+    display:block;font-size:12px;color:var(--text-dim);margin-bottom:6px;
+    font-family:var(--mono);
+  }
+  input[type=text],input[type=password],input[type=number],textarea,select{
+    width:100%;background:var(--panel-2);border:1px solid var(--border);color:var(--text);
+    padding:10px 12px;border-radius:6px;font-family:var(--mono);font-size:13px;
+    outline:none;transition:border-color .15s;
+  }
+  input:focus,textarea:focus,select:focus{border-color:var(--amber-dim);}
+  textarea{resize:vertical;min-height:90px;line-height:1.6;}
+  .hint{font-size:11.5px;color:var(--text-dim);margin-top:6px;line-height:1.5;}
+
+  .mode-tabs{display:flex;gap:6px;margin-bottom:14px;}
+  .mode-tab{
+    font-family:var(--mono);font-size:12px;padding:7px 14px;border-radius:6px;
+    background:transparent;border:1px solid var(--border);color:var(--text-dim);
+    cursor:pointer;transition:all .15s;
+  }
+  .mode-tab.active{background:rgba(240,168,36,0.1);border-color:var(--amber-dim);color:var(--amber);}
+  .mode-pane{display:none;}
+  .mode-pane.active{display:block;}
+
+  .range-row{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;}
+  @media (max-width:640px){.range-row{grid-template-columns:1fr;}}
+
+  .actions{display:flex;align-items:center;gap:12px;margin-top:4px;flex-wrap:wrap;}
+  button{
+    font-family:var(--mono);font-size:12.5px;letter-spacing:.02em;
+    padding:10px 18px;border-radius:6px;border:1px solid var(--border);
+    background:var(--panel-2);color:var(--text);cursor:pointer;
+    transition:all .15s;
+  }
+  button:hover:not(:disabled){border-color:var(--text-dim);}
+  button:disabled{opacity:.4;cursor:not-allowed;}
+  .btn-run{background:var(--amber);color:#1a1305;border-color:var(--amber);font-weight:600;}
+  .btn-run:hover:not(:disabled){background:#f5b93d;}
+  .btn-ghost{background:transparent;}
+
+  .status-line{font-family:var(--mono);font-size:12px;color:var(--text-dim);}
+  .status-line.err{color:var(--red);}
+
+  .progress-track{
+    width:100%;height:4px;background:var(--panel-2);border-radius:2px;overflow:hidden;
+    margin-top:14px;display:none;
+  }
+  .progress-track.show{display:block;}
+  .progress-fill{height:100%;width:0%;background:linear-gradient(90deg,var(--amber-dim),var(--amber));transition:width .2s;}
+
+  .error-box{
+    display:none;margin-top:14px;padding:12px 14px;border-radius:6px;
+    background:rgba(224,90,78,0.08);border:1px solid rgba(224,90,78,0.35);
+    font-size:12.5px;color:#f0a49c;line-height:1.6;
+  }
+  .error-box.show{display:block;}
+  .error-box code{background:rgba(255,255,255,0.06);padding:1px 5px;border-radius:3px;font-size:11.5px;}
+
+  .results-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px;}
+  .results-count{font-family:var(--mono);font-size:12px;color:var(--text-dim);}
+  .results-count b{color:var(--text);}
+
+  .filter-bar{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap;}
+  .filter-bar label{margin:0;white-space:nowrap;}
+  .filter-bar select{width:auto;padding:8px 10px;}
+  .filter-bar input[type=number]{width:70px;padding:8px 10px;}
+  .seg{display:flex;border:1px solid var(--border);border-radius:6px;overflow:hidden;}
+  .seg button{border:none;border-radius:0;padding:8px 14px;background:var(--panel-2);}
+  .seg button+button{border-left:1px solid var(--border);}
+  .seg button.active{background:rgba(240,168,36,0.14);color:var(--amber);}
+
+  .table-scroll{overflow-x:auto;border:1px solid var(--border);border-radius:8px;}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;font-family:var(--mono);min-width:720px;}
+  thead th{
+    text-align:left;padding:10px 12px;background:var(--panel-2);
+    color:var(--text-dim);font-weight:500;font-size:11px;letter-spacing:.06em;text-transform:uppercase;
+    border-bottom:1px solid var(--border);cursor:pointer;user-select:none;white-space:nowrap;
+  }
+  thead th:hover{color:var(--text);}
+  thead th .arrow{opacity:.4;margin-left:4px;font-size:10px;}
+  tbody td{padding:9px 12px;border-bottom:1px solid var(--border-soft);white-space:nowrap;}
+  tbody tr:hover{background:rgba(255,255,255,0.02);}
+  tbody tr:last-child td{border-bottom:none;}
+  .ip-cell{color:var(--text);}
+  .score-badge{
+    display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:20px;
+    font-size:11.5px;font-weight:600;min-width:38px;justify-content:center;
+  }
+  .score-low{background:rgba(76,175,110,0.12);color:var(--green);}
+  .score-mid{background:rgba(240,168,36,0.14);color:var(--amber);}
+  .score-high{background:rgba(224,90,78,0.14);color:var(--red);}
+  .cell-dim{color:var(--text-dim);}
+  .cell-err{color:var(--red);font-style:italic;}
+
+  .empty-state{
+    padding:48px 20px;text-align:center;color:var(--text-dim);font-size:13px;
+    border:1px dashed var(--border);border-radius:8px;
+  }
+  .empty-state .big{font-family:var(--mono);font-size:32px;color:var(--border);margin-bottom:10px;}
+
+  footer{margin-top:24px;font-size:11.5px;color:var(--text-dim);text-align:center;line-height:1.6;}
+  footer a{color:var(--amber-dim);}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <p class="eyebrow">// batch ip reputation lookup</p>
+    <h1>AbuseIPDB checker</h1>
+    <p class="sub">Check a list or range of IPs against AbuseIPDB's abuse confidence database. The API key lives server-side in <code style="font-family:var(--mono);background:rgba(255,255,255,0.06);padding:1px 5px;border-radius:3px;">.env</code> — nothing to paste here.</p>
+  </header>
+
+  <div class="panel">
+    <p class="panel-title"><span class="dot"></span>targets</p>
+
+    <div class="mode-tabs">
+      <button type="button" class="mode-tab active" data-mode="range">IP range</button>
+      <button type="button" class="mode-tab" data-mode="list">IP list</button>
+    </div>
+
+    <div class="mode-pane active" id="pane-range">
+      <div class="range-row">
+        <div>
+          <label for="baseIp">Base (first 3 octets)</label>
+          <input type="text" id="baseIp" placeholder="150.107.106" value="150.107.106">
+        </div>
+        <div>
+          <label for="startOctet">Start octet</label>
+          <input type="number" id="startOctet" min="0" max="255" value="0">
+        </div>
+        <div>
+          <label for="endOctet">End octet</label>
+          <input type="number" id="endOctet" min="0" max="255" value="255">
+        </div>
+      </div>
+      <p class="hint">Generates base.START through base.END — e.g. 150.107.106.0 through 150.107.106.255.</p>
+    </div>
+
+    <div class="mode-pane" id="pane-list">
+      <label for="ipList">One IP per line</label>
+      <textarea id="ipList" placeholder="8.8.8.8&#10;1.1.1.1&#10;150.107.106.1"></textarea>
+    </div>
+
+    <div class="row" style="margin-top:16px;">
+      <div>
+        <label for="maxAge">Max age (days)</label>
+        <input type="number" id="maxAge" min="1" max="365" value="30">
+      </div>
+      <div>
+        <label for="delay">Delay between requests (ms)</label>
+        <input type="number" id="delay" min="0" max="5000" value="300">
+      </div>
+    </div>
+
+    <div class="actions">
+      <button type="button" class="btn-run" id="runBtn">Run check</button>
+      <button type="button" class="btn-ghost" id="stopBtn" disabled>Stop</button>
+      <span class="status-line" id="statusLine"></span>
+    </div>
+
+    <div class="progress-track" id="progressTrack">
+      <div class="progress-fill" id="progressFill"></div>
+    </div>
+
+    <div class="error-box" id="errorBox"></div>
+  </div>
+
+  <div class="panel">
+    <div class="results-header">
+      <p class="panel-title" style="margin:0;"><span class="dot"></span>results</p>
+      <div style="display:flex;align-items:center;gap:14px;">
+        <span class="results-count" id="resultsCount"><b>0</b> checked</span>
+        <button type="button" class="btn-ghost" id="downloadBtn" disabled>Download CSV</button>
+      </div>
+    </div>
+
+    <div class="filter-bar">
+      <label>Show</label>
+      <div class="seg" id="filterSeg">
+        <button type="button" class="active" data-filter="all">All</button>
+        <button type="button" data-filter="blocked">Blocked</button>
+        <button type="button" data-filter="clean">Clean</button>
+      </div>
+      <label for="thresholdInput">Threshold ≥</label>
+      <input type="number" id="thresholdInput" min="0" max="100" value="25">
+      <label for="ipFilter" style="margin-left:auto;">Search</label>
+      <input type="text" id="ipFilter" placeholder="Filter by IP…" style="width:160px;">
+    </div>
+
+    <div id="resultsArea">
+      <div class="empty-state">
+        <div class="big">···</div>
+        No results yet — enter a key and targets above, then run the check.
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    Uses the AbuseIPDB APIv2 <code style="font-family:var(--mono)">/check</code> endpoint via this app's own server. Respect their rate limits (1,000 requests/day on the free tier).
+  </footer>
+
+</div>
+
+<script>
+(function(){
+  let results = [];
+  let running = false;
+  let stopRequested = false;
+  let sortState = { key: 'ip', dir: 1 };
+  let filterState = { mode: 'all', search: '' };
+
+  const $ = id => document.getElementById(id);
+  const runBtn = $('runBtn');
+  const stopBtn = $('stopBtn');
+  const statusLine = $('statusLine');
+  const progressTrack = $('progressTrack');
+  const progressFill = $('progressFill');
+  const errorBox = $('errorBox');
+  const resultsArea = $('resultsArea');
+  const resultsCount = $('resultsCount');
+  const downloadBtn = $('downloadBtn');
+  const thresholdInput = $('thresholdInput');
+  const ipFilter = $('ipFilter');
+
+  document.querySelectorAll('#filterSeg button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#filterSeg button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      filterState.mode = btn.dataset.filter;
+      renderTable();
+    });
+  });
+  thresholdInput.addEventListener('input', renderTable);
+  ipFilter.addEventListener('input', () => {
+    filterState.search = ipFilter.value.trim();
+    renderTable();
+  });
+
+
+  document.querySelectorAll('.mode-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.mode-tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.mode-pane').forEach(p => p.classList.remove('active'));
+      tab.classList.add('active');
+      $('pane-' + tab.dataset.mode).classList.add('active');
+    });
+  });
+
+  function getActiveMode(){
+    return document.querySelector('.mode-tab.active').dataset.mode;
+  }
+
+  function buildTargetList(){
+    const mode = getActiveMode();
+    if (mode === 'list') {
+      return $('ipList').value
+        .split('\n')
+        .map(s => s.trim())
+        .filter(Boolean);
+    }
+    const base = $('baseIp').value.trim().replace(/\.$/, '');
+    const start = parseInt($('startOctet').value, 10);
+    const end = parseInt($('endOctet').value, 10);
+    if (!base || isNaN(start) || isNaN(end)) return [];
+    const ips = [];
+    const lo = Math.min(start, end), hi = Math.max(start, end);
+    for (let i = lo; i <= hi; i++) ips.push(base + '.' + i);
+    return ips;
+  }
+
+  function scoreClass(score){
+    if (score === null || score === undefined || isNaN(score)) return '';
+    if (score >= 75) return 'score-high';
+    if (score >= 25) return 'score-mid';
+    return 'score-low';
+  }
+
+  function showError(html){
+    errorBox.innerHTML = html;
+    errorBox.classList.add('show');
+  }
+  function clearError(){
+    errorBox.classList.remove('show');
+    errorBox.innerHTML = '';
+  }
+
+  function renderTable(){
+    if (results.length === 0) {
+      resultsArea.innerHTML = '<div class="empty-state"><div class="big">···</div>No results yet — enter a key and targets above, then run the check.</div>';
+      downloadBtn.disabled = true;
+      resultsCount.innerHTML = '<b>0</b> checked';
+      return;
+    }
+
+    const threshold = Math.max(0, Math.min(100, parseInt(thresholdInput.value, 10) || 0));
+    const search = filterState.search.toLowerCase();
+
+    const filtered = results.filter(r => {
+      if (search && !r.ip.toLowerCase().includes(search)) return false;
+      if (filterState.mode === 'all') return true;
+      if (r.error) return false;
+      const s = Number(r.score) || 0;
+      if (filterState.mode === 'blocked') return s >= threshold;
+      if (filterState.mode === 'clean') return s < threshold;
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      resultsArea.innerHTML = '<div class="empty-state"><div class="big">···</div>No rows match the current filter.</div>';
+      downloadBtn.disabled = false;
+      const flagged = results.filter(r => !r.error && Number(r.score) >= threshold).length;
+      resultsCount.innerHTML = `<b>${results.length}</b> checked · <b>${flagged}</b> ≥ ${threshold} · <b>0</b> shown`;
+      return;
+    }
+
+    const sorted = [...filtered].sort((a, b) => {
+      let av = a[sortState.key], bv = b[sortState.key];
+      if (sortState.key === 'score' || sortState.key === 'totalReports') {
+        av = av === null ? -1 : Number(av);
+        bv = bv === null ? -1 : Number(bv);
+        return (av - bv) * sortState.dir;
+      }
+      av = (av || '').toString();
+      bv = (bv || '').toString();
+      return av.localeCompare(bv) * sortState.dir;
+    });
+
+    const cols = [
+      ['ip', 'IP'], ['score', 'Score'], ['country', 'Country'],
+      ['usageType', 'Usage type'], ['isp', 'ISP'], ['domain', 'Domain'], ['totalReports', 'Reports']
+    ];
+
+    let html = '<div class="table-scroll"><table><thead><tr>';
+    cols.forEach(([key, label]) => {
+      const arrow = sortState.key === key ? (sortState.dir === 1 ? '▲' : '▼') : '';
+      html += `<th data-key="${key}">${label}<span class="arrow">${arrow}</span></th>`;
+    });
+    html += '</tr></thead><tbody>';
+
+    sorted.forEach(r => {
+      if (r.error) {
+        html += `<tr><td class="ip-cell">${r.ip}</td><td colspan="6" class="cell-err">${r.error}</td></tr>`;
+        return;
+      }
+      html += `<tr>
+        <td class="ip-cell">${r.ip}</td>
+        <td><span class="score-badge ${scoreClass(r.score)}">${r.score}</span></td>
+        <td class="cell-dim">${r.country || '—'}</td>
+        <td class="cell-dim">${r.usageType || '—'}</td>
+        <td class="cell-dim">${r.isp || '—'}</td>
+        <td class="cell-dim">${r.domain || '—'}</td>
+        <td class="cell-dim">${r.totalReports ?? '—'}</td>
+      </tr>`;
+    });
+    html += '</tbody></table></div>';
+    resultsArea.innerHTML = html;
+
+    document.querySelectorAll('thead th').forEach(th => {
+      th.addEventListener('click', () => {
+        const key = th.dataset.key;
+        if (sortState.key === key) sortState.dir *= -1;
+        else { sortState.key = key; sortState.dir = 1; }
+        renderTable();
+      });
+    });
+
+    downloadBtn.disabled = false;
+    const flagged = results.filter(r => !r.error && Number(r.score) >= threshold).length;
+    resultsCount.innerHTML = `<b>${results.length}</b> checked · <b>${flagged}</b> ≥ ${threshold} · <b>${filtered.length}</b> shown`;
+  }
+
+  async function checkIp(ip, maxAge){
+    const url = new URL('/check', window.location.origin);
+    url.searchParams.set('ipAddress', ip);
+    url.searchParams.set('maxAgeInDays', maxAge);
+    const resp = await fetch(url.toString(), {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' }
+    });
+    if (!resp.ok) {
+      let msg = 'HTTP ' + resp.status;
+      try {
+        const j = await resp.json();
+        if (j.errors && j.errors[0]) msg = j.errors[0].detail || msg;
+        else if (j.error) msg = j.error;
+      } catch(e){}
+      throw new Error(msg);
+    }
+    const data = await resp.json();
+    const d = data.data || {};
+    return {
+      ip,
+      score: d.abuseConfidenceScore ?? null,
+      country: d.countryCode ?? '',
+      usageType: d.usageType ?? '',
+      isp: d.isp ?? '',
+      domain: d.domain ?? '',
+      totalReports: d.totalReports ?? null
+    };
+  }
+
+  function sleep(ms){ return new Promise(res => setTimeout(res, ms)); }
+
+  async function runChecks(){
+    clearError();
+
+    const targets = buildTargetList();
+    if (targets.length === 0) { showError('No IPs to check — fill in a range or paste a list.'); return; }
+    if (targets.length > 500) {
+      showError(`That's ${targets.length} IPs. AbuseIPDB's free tier allows 1,000 requests/day — narrow the range or list before running such a large batch.`);
+      return;
+    }
+
+    const maxAge = parseInt($('maxAge').value, 10) || 30;
+    const delay = Math.max(0, parseInt($('delay').value, 10) || 0);
+
+    results = [];
+    renderTable();
+    running = true;
+    stopRequested = false;
+    runBtn.disabled = true;
+    stopBtn.disabled = false;
+    progressTrack.classList.add('show');
+
+    let corsFailureCount = 0;
+
+    for (let i = 0; i < targets.length; i++) {
+      if (stopRequested) break;
+      const ip = targets[i];
+      statusLine.textContent = `Checking ${ip} (${i + 1}/${targets.length})`;
+      progressFill.style.width = Math.round(((i) / targets.length) * 100) + '%';
+
+      try {
+        const r = await checkIp(ip, maxAge);
+        results.push(r);
+      } catch (err) {
+        const isNetworkErr = err instanceof TypeError;
+        if (isNetworkErr) corsFailureCount++;
+        results.push({ ip, error: isNetworkErr ? 'Blocked / unreachable' : err.message });
+      }
+      renderTable();
+
+      if (corsFailureCount >= 3) {
+        showError(`Every request so far has failed to reach this app's own <code>/check</code> endpoint. If you're running this locally, make sure you started it with <code>npm start</code> (not just opened the HTML file directly) — the server needs to be running to handle requests.`);
+        break;
+      }
+      if (i < targets.length - 1 && delay > 0) await sleep(delay);
+    }
+
+    progressFill.style.width = '100%';
+    running = false;
+    runBtn.disabled = false;
+    stopBtn.disabled = true;
+    statusLine.textContent = stopRequested ? `Stopped at ${results.length} of ${targets.length}` : `Done — ${results.length} checked`;
+    setTimeout(() => progressTrack.classList.remove('show'), 800);
+  }
+
+  function downloadCsv(){
+    const cols = ['ip','score','country','usageType','isp','domain','totalReports','error'];
+    const header = 'IP,AbuseConfidenceScore,Country,UsageType,ISP,Domain,TotalReports,Error';
+    const lines = [header];
+    results.forEach(r => {
+      lines.push(cols.map(c => {
+        const v = r[c];
+        const s = (v === undefined || v === null) ? '' : String(v);
+        return '"' + s.replace(/"/g, '""') + '"';
+      }).join(','));
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'abuse_report.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  runBtn.addEventListener('click', runChecks);
+  stopBtn.addEventListener('click', () => { stopRequested = true; });
+  downloadBtn.addEventListener('click', downloadCsv);
+})();
+</script>
+</body>
+</html> -->

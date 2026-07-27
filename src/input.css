@@ -1,0 +1,154 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-bg text-ink font-sans;
+    background-image: radial-gradient(ellipse at top left, #101722 0%, transparent 55%);
+  }
+  label {
+    @apply block text-xs text-dim mb-1.5 font-mono;
+  }
+  ::selection {
+    @apply bg-amber/20 text-ink;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply bg-panel border border-line rounded-[10px] p-[22px] mb-5;
+  }
+  .panel-title {
+    @apply font-mono text-[11px] tracking-[0.1em] uppercase text-dim mb-4 flex items-center gap-2;
+  }
+  .panel-dot {
+    @apply w-1.5 h-1.5 rounded-full bg-teal inline-block;
+  }
+
+  .field-input {
+    @apply w-full bg-panel2 border border-line text-ink px-3 py-2.5 rounded-md font-mono text-[13px]
+           outline-none transition-colors focus:border-amber-dim;
+  }
+  .field-textarea {
+    @apply field-input resize-y min-h-[90px] leading-relaxed;
+  }
+  .field-hint {
+    @apply text-[11.5px] text-dim mt-1.5 leading-relaxed;
+  }
+  .field-code {
+    @apply font-mono bg-white/[0.06] px-1.5 py-px rounded;
+  }
+
+  .mode-tab {
+    @apply font-mono text-xs px-3.5 py-1.5 rounded-md bg-transparent border border-line text-dim
+           cursor-pointer transition-colors;
+  }
+  .mode-tab.active {
+    @apply bg-amber/10 border-amber-dim text-amber;
+  }
+  .mode-pane {
+    @apply hidden;
+  }
+  .mode-pane.active {
+    @apply block;
+  }
+
+  .btn {
+    @apply font-mono text-[12.5px] tracking-wide px-[18px] py-2.5 rounded-md border border-line
+           bg-panel2 text-ink cursor-pointer transition-colors hover:enabled:border-dim
+           disabled:opacity-40 disabled:cursor-not-allowed;
+  }
+  .btn-run {
+    @apply btn bg-amber text-[#1a1305] border-amber font-semibold hover:enabled:bg-amber-bright hover:enabled:border-amber-bright;
+  }
+  .btn-ghost {
+    @apply btn bg-transparent;
+  }
+
+  .status-line {
+    @apply font-mono text-xs text-dim;
+  }
+
+  .progress-track {
+    @apply w-full h-1 bg-panel2 rounded-full overflow-hidden mt-3.5 hidden;
+  }
+  .progress-track.show {
+    @apply block;
+  }
+  .progress-fill {
+    @apply h-full w-0 bg-gradient-to-r from-amber-dim to-amber transition-[width] duration-200;
+  }
+
+  .notice-box {
+    @apply hidden mt-3.5 px-3.5 py-3 rounded-md bg-red/[0.08] border border-red/35 text-[12.5px] text-[#f0a49c] leading-relaxed;
+  }
+  .notice-box.show {
+    @apply block;
+  }
+
+  .results-count {
+    @apply font-mono text-xs text-dim;
+  }
+  .results-count b {
+    @apply text-ink;
+  }
+
+  .filter-bar {
+    @apply flex items-center gap-2.5 mb-3.5 flex-wrap;
+  }
+  .filter-bar label {
+    @apply mb-0 whitespace-nowrap;
+  }
+  .filter-number {
+    @apply field-input w-[70px] py-2 px-2.5;
+  }
+  .seg {
+    @apply flex border border-line rounded-md overflow-hidden;
+  }
+  .seg-btn {
+    @apply border-0 rounded-none px-3.5 py-2 bg-panel2 text-dim font-mono text-[12.5px] cursor-pointer
+           border-l border-line first:border-l-0 transition-colors;
+  }
+  .seg-btn.active {
+    @apply bg-amber/[0.14] text-amber;
+  }
+
+  .table-scroll {
+    @apply overflow-x-auto border border-line rounded-lg;
+  }
+  .data-table {
+    @apply w-full border-collapse text-[12.5px] font-mono min-w-[760px];
+  }
+  .data-table thead th {
+    @apply text-left px-3 py-2.5 bg-panel2 text-dim font-medium text-[11px] tracking-wider uppercase
+           border-b border-line cursor-pointer select-none whitespace-nowrap hover:text-ink;
+  }
+  .data-table tbody td {
+    @apply px-3 py-2.5 border-b border-linesoft whitespace-nowrap;
+  }
+  .data-table tbody tr:hover {
+    @apply bg-white/[0.02];
+  }
+  .data-table tbody tr:last-child td {
+    @apply border-b-0;
+  }
+
+  .score-badge {
+    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold
+           min-w-[38px] justify-center;
+  }
+  .score-low {
+    @apply bg-green/10 text-green;
+  }
+  .score-mid {
+    @apply bg-amber/[0.14] text-amber;
+  }
+  .score-high {
+    @apply bg-red/[0.14] text-red;
+  }
+
+  .empty-state {
+    @apply px-5 py-12 text-center text-dim text-[13px] border border-dashed border-line rounded-lg;
+  }
+}
