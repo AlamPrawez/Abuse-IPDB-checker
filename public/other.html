@@ -1,0 +1,744 @@
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AbuseIPDB Batch Checker</title>
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    /* --- additions for navbar / multi-page / location tools --- */
+    .page { display: none; }
+    .page.active { display: block; }
+
+    .nav-tab {
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 11px;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      padding: .5rem .95rem;
+      border: 1px solid var(--line, #2a2a2a);
+      border-radius: 6px;
+      cursor: pointer;
+      background: transparent;
+      color: var(--dim, #888);
+      transition: color .15s ease, border-color .15s ease, background-color .15s ease;
+    }
+
+    .nav-tab:hover {
+      color: var(--ink, #eee);
+    }
+
+    .nav-tab.active {
+      color: var(--amber, #e0a352);
+      border-color: var(--amber, #e0a352);
+      background: color-mix(in srgb, var(--amber, #e0a352) 12%, transparent);
+    }
+
+    .map-frame {
+      width: 100%;
+      height: 260px;
+      border: 1px solid var(--linesoft, #333);
+      border-radius: 8px;
+      margin-top: 14px;
+    }
+
+    .detail-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid color-mix(in srgb, var(--linesoft, #333) 60%, transparent);
+      padding: 7px 0;
+    }
+
+    .detail-row span:first-child {
+      color: var(--dim, #888);
+      font-size: 12px;
+    }
+
+    .detail-row span:last-child {
+      color: var(--ink, #eee);
+      font-size: 13px;
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      text-align: right;
+    }
+
+    .ip-badge {
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 11px;
+      color: var(--dim, #888);
+      border: 1px solid var(--linesoft, #333);
+      border-radius: 6px;
+      padding: 6px 10px;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+
+<body class="min-h-screen py-8 px-5 pb-20">
+  <div class="max-w-[980px] mx-auto">
+  <nav class="flex gap-1.5 my-5" id="topNav">
+            <button type="button" class="nav-tab active" data-page="checker">IP checker</button>
+            <button type="button" class="nav-tab" data-page="locate">Location tracker</button>
+            <button type="button" class="nav-tab" data-page="myip">My IP</button>
+          </nav>
+          
+    <header class="mb-5 border-b border-linesoft pb-5">
+      
+      
+      <div class="flex items-start mt-5 justify-between gap-4 flex-wrap">
+        <div>
+        
+          
+          <p class="font-mono text-[11px] tracking-[0.14em] uppercase text-amber mb-2">// ip tools</p>
+          <h1 class="text-2xl font-semibold mb-1.5 tracking-tight">AbuseIPDB checker</h1>
+          <p class="text-dim text-[13.5px] leading-relaxed max-w-[640px]">
+            Checks a range or list of IPs against AbuseIPDB's abuse confidence database through this app's own
+            backend, plus quick tools for locating any IP or finding your own.
+            Every AbuseIPDB lookup is authenticated and logged server-side, so no credential is ever visible in the
+            page, in your browser history, or to anyone else who opens this app.
+          </p>
+        </div>
+
+        <div class="ip-badge" id="myIpBadge">Detecting your IP…</div>
+      
+      </div>
+
+      
+    </header>
+
+    <!-- ================= PAGE 1: existing batch AbuseIPDB checker ================= -->
+    <div class="page active" id="page-checker">
+
+      <div class="panel">
+        <p class="panel-title"><span class="panel-dot"></span>targets</p>
+
+        <div class="flex gap-1.5 mb-3.5">
+          <button type="button" class="mode-tab active" data-mode="range">IP range</button>
+          <button type="button" class="mode-tab" data-mode="list">IP list</button>
+        </div>
+
+        <div class="mode-pane active" id="pane-range">
+          <div class="grid grid-cols-[2fr_1fr_1fr] gap-3 max-[640px]:grid-cols-1">
+            <div>
+              <label for="baseIp">Base (first 3 octets)</label>
+              <input type="text" id="baseIp" class="field-input" placeholder="150.107.106" value="150.107.106">
+            </div>
+            <div>
+              <label for="startOctet">Start octet</label>
+              <input type="number" id="startOctet" class="field-input" min="0" max="255" value="0">
+            </div>
+            <div>
+              <label for="endOctet">End octet</label>
+              <input type="number" id="endOctet" class="field-input" min="0" max="255" value="255">
+            </div>
+          </div>
+          <p class="field-hint">Generates base.START through base.END — e.g. 150.107.106.0 through
+            150.107.106.255.</p>
+        </div>
+
+        <div class="mode-pane" id="pane-list">
+          <label for="ipList">One IP per line</label>
+          <textarea id="ipList" class="field-textarea" placeholder="8.8.8.8&#10;1.1.1.1&#10;150.107.106.1"></textarea>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4 mt-4 max-[640px]:grid-cols-1">
+          <div>
+            <label for="maxAge">Max age (days)</label>
+            <input type="number" id="maxAge" class="field-input" min="1" max="365" value="30">
+          </div>
+          <div>
+            <label for="delay">Delay between requests (ms)</label>
+            <input type="number" id="delay" class="field-input" min="0" max="5000" value="300">
+          </div>
+        </div>
+
+        <div class="flex items-center gap-3 mt-1 flex-wrap">
+          <button type="button" class="btn-run" id="runBtn">Run check</button>
+          <button type="button" class="btn-ghost" id="stopBtn" disabled>Stop</button>
+          <span class="status-line" id="statusLine"></span>
+        </div>
+
+        <div class="progress-track" id="progressTrack">
+          <div class="progress-fill" id="progressFill"></div>
+        </div>
+
+        <div class="notice-box" id="errorBox"></div>
+      </div>
+
+      <div class="panel">
+        <div class="flex justify-between items-center mb-3.5 flex-wrap gap-2.5">
+          <p class="panel-title !mb-0"><span class="panel-dot"></span>results</p>
+          <div class="flex items-center gap-3.5">
+            <span class="results-count" id="resultsCount"><b>0</b> checked</span>
+            <button type="button" class="btn-ghost" id="downloadBtn" disabled>Download CSV</button>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <label>Show</label>
+          <div class="seg" id="filterSeg">
+            <button type="button" class="seg-btn active" data-filter="all">All</button>
+            <button type="button" class="seg-btn" data-filter="blocked">Blocked</button>
+            <button type="button" class="seg-btn" data-filter="clean">Clean</button>
+          </div>
+          <label for="thresholdInput">Threshold ≥</label>
+          <input type="number" id="thresholdInput" class="filter-number" min="0" max="100" value="25">
+          <label for="ipFilter" class="ml-auto">Search</label>
+          <input type="text" id="ipFilter" class="field-input w-40" placeholder="Filter by IP…">
+        </div>
+
+        <div id="resultsArea">
+          <div class="empty-state">
+            <div class="font-mono text-3xl text-line mb-2.5">···</div>
+            No results yet — set your targets above, then run the check.
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- ================= PAGE 2: location tracker (look up any IP) ================= -->
+    <div class="page" id="page-locate">
+
+      <div class="panel">
+        <p class="panel-title"><span class="panel-dot"></span>look up an ip</p>
+        <div class="flex gap-3 items-end flex-wrap">
+          <div class="flex-1 min-w-[220px]">
+            <label for="locateIp">IP address</label>
+            <input type="text" id="locateIp" class="field-input" placeholder="8.8.8.8">
+          </div>
+          <button type="button" class="btn-run" id="locateBtn">Locate</button>
+        </div>
+        <p class="field-hint">Resolves city, region, coordinates, timezone, and network owner for any public IP.</p>
+        <div class="notice-box" id="locateError"></div>
+      </div>
+
+      <div class="panel" id="locateResultPanel" style="display:none">
+        <div class="flex justify-between items-center mb-3.5 flex-wrap gap-2.5">
+          <p class="panel-title !mb-0"><span class="panel-dot"></span>result</p>
+          <button type="button" class="btn-ghost" id="locateReputationBtn">Check AbuseIPDB reputation</button>
+        </div>
+        <div id="locateDetails"></div>
+        <div id="locateReputation"></div>
+        <iframe class="map-frame" id="locateMap" title="Map" loading="lazy"></iframe>
+      </div>
+
+    </div>
+
+    <!-- ================= PAGE 3: my IP ================= -->
+    <div class="page" id="page-myip">
+
+      <div class="panel">
+        <div class="flex justify-between items-center mb-3.5 flex-wrap gap-2.5">
+          <p class="panel-title !mb-0"><span class="panel-dot"></span>your ip address</p>
+          <button type="button" class="btn-ghost" id="myIpRefreshBtn">Refresh</button>
+        </div>
+        <div class="notice-box" id="myIpError"></div>
+        <div id="myIpDetails">
+          <div class="empty-state">
+            <div class="font-mono text-3xl text-line mb-2.5">···</div>
+            Detecting your IP address and location…
+          </div>
+        </div>
+        <div id="myIpReputationWrap" style="display:none">
+          <button type="button" class="btn-ghost mt-3" id="myIpReputationBtn">Check AbuseIPDB reputation</button>
+          <div id="myIpReputation"></div>
+        </div>
+        <iframe class="map-frame" id="myIpMap" title="Map" style="display:none" loading="lazy"></iframe>
+      </div>
+
+    </div>
+
+    <footer class="mt-6 text-[11.5px] text-dim text-center leading-relaxed">
+      AbuseIPDB lookups are relayed through this app's own <code class="field-code">/check</code> endpoint straight
+      to the official AbuseIPDB APIv2 — please respect their rate limits (1,000 requests/day on the free tier).
+      IP location lookups use the public <code class="field-code">ipapi.co</code> API directly from your browser
+      (no key required, ~1,000 requests/day on their free tier).
+      <span class="block mt-2">
+        Engineered by
+        <a href="https://prawez.com/" target="_blank" rel="noopener noreferrer"
+          class="text-ink hover:text-amber transition-colors underline decoration-dim/40 underline-offset-2">
+          Prawez | Full Stack Next.js & FastAPI Developer
+        </a>
+      </span>
+    </footer>
+
+  </div>
+
+  <script>
+    (function () {
+      let results = [];
+      let running = false;
+      let stopRequested = false;
+      let sortState = { key: 'ip', dir: 1 };
+      let filterState = { mode: 'all', search: '' };
+      let myIpData = null;
+
+      const $ = id => document.getElementById(id);
+      const runBtn = $('runBtn');
+      const stopBtn = $('stopBtn');
+      const statusLine = $('statusLine');
+      const progressTrack = $('progressTrack');
+      const progressFill = $('progressFill');
+      const errorBox = $('errorBox');
+      const resultsArea = $('resultsArea');
+      const resultsCount = $('resultsCount');
+      const downloadBtn = $('downloadBtn');
+      const thresholdInput = $('thresholdInput');
+      const ipFilter = $('ipFilter');
+
+      function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, c => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[c]));
+      }
+
+      // ---------------- top navbar ----------------
+      document.querySelectorAll('#topNav .nav-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('#topNav .nav-tab').forEach(b => b.classList.remove('active'));
+          document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+          btn.classList.add('active');
+          $('page-' + btn.dataset.page).classList.add('active');
+          if (btn.dataset.page === 'myip' && !myIpData) loadMyIp();
+        });
+      });
+
+      // ---------------- existing sub-tabs (IP range / IP list) ----------------
+      document.querySelectorAll('#filterSeg button').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('#filterSeg button').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          filterState.mode = btn.dataset.filter;
+          renderTable();
+        });
+      });
+      thresholdInput.addEventListener('input', renderTable);
+      ipFilter.addEventListener('input', () => {
+        filterState.search = ipFilter.value.trim();
+        renderTable();
+      });
+
+      document.querySelectorAll('.mode-tab').forEach(tab => {
+        tab.addEventListener('click', () => {
+          document.querySelectorAll('.mode-tab').forEach(t => t.classList.remove('active'));
+          document.querySelectorAll('.mode-pane').forEach(p => p.classList.remove('active'));
+          tab.classList.add('active');
+          $('pane-' + tab.dataset.mode).classList.add('active');
+        });
+      });
+
+      function getActiveMode() {
+        return document.querySelector('.mode-tab.active').dataset.mode;
+      }
+
+      function buildTargetList() {
+        const mode = getActiveMode();
+        if (mode === 'list') {
+          return $('ipList').value
+            .split('\n')
+            .map(s => s.trim())
+            .filter(Boolean);
+        }
+        const base = $('baseIp').value.trim().replace(/\.$/, '');
+        const start = parseInt($('startOctet').value, 10);
+        const end = parseInt($('endOctet').value, 10);
+        if (!base || isNaN(start) || isNaN(end)) return [];
+        const ips = [];
+        const lo = Math.min(start, end), hi = Math.max(start, end);
+        for (let i = lo; i <= hi; i++) ips.push(base + '.' + i);
+        return ips;
+      }
+
+      function scoreClass(score) {
+        if (score === null || score === undefined || isNaN(score)) return '';
+        if (score >= 75) return 'score-high';
+        if (score >= 25) return 'score-mid';
+        return 'score-low';
+      }
+
+      function showError(html) {
+        errorBox.innerHTML = html;
+        errorBox.classList.add('show');
+      }
+      function clearError() {
+        errorBox.classList.remove('show');
+        errorBox.innerHTML = '';
+      }
+
+      function emptyStateHtml(message) {
+        return `<div class="empty-state"><div class="font-mono text-3xl text-line mb-2.5">···</div>${message}</div>`;
+      }
+
+      function renderTable() {
+        if (results.length === 0) {
+          resultsArea.innerHTML = emptyStateHtml('No results yet — set your targets above, then run the check.');
+          downloadBtn.disabled = true;
+          resultsCount.innerHTML = '<b>0</b> checked';
+          return;
+        }
+
+        const threshold = Math.max(0, Math.min(100, parseInt(thresholdInput.value, 10) || 0));
+        const search = filterState.search.toLowerCase();
+
+        const filtered = results.filter(r => {
+          if (search && !r.ip.toLowerCase().includes(search)) return false;
+          if (filterState.mode === 'all') return true;
+          if (r.error) return false;
+          const s = Number(r.score) || 0;
+          if (filterState.mode === 'blocked') return s >= threshold;
+          if (filterState.mode === 'clean') return s < threshold;
+          return true;
+        });
+
+        if (filtered.length === 0) {
+          resultsArea.innerHTML = emptyStateHtml('No rows match the current filter.');
+          downloadBtn.disabled = false;
+          const flagged = results.filter(r => !r.error && Number(r.score) >= threshold).length;
+          resultsCount.innerHTML = `<b>${results.length}</b> checked · <b>${flagged}</b> ≥ ${threshold} · <b>0</b> shown`;
+          return;
+        }
+
+        const sorted = [...filtered].sort((a, b) => {
+          let av = a[sortState.key], bv = b[sortState.key];
+          if (sortState.key === 'score' || sortState.key === 'totalReports') {
+            av = av === null ? -1 : Number(av);
+            bv = bv === null ? -1 : Number(bv);
+            return (av - bv) * sortState.dir;
+          }
+          av = (av || '').toString();
+          bv = (bv || '').toString();
+          return av.localeCompare(bv) * sortState.dir;
+        });
+
+        const cols = [
+          ['ip', 'IP'], ['score', 'Score'], ['country', 'Country'],
+          ['usageType', 'Usage type'], ['isp', 'ISP'], ['domain', 'Domain'], ['totalReports', 'Reports']
+        ];
+
+        let html = '<div class="table-scroll"><table class="data-table"><thead><tr>';
+        cols.forEach(([key, label]) => {
+          const arrow = sortState.key === key ? (sortState.dir === 1 ? '▲' : '▼') : '';
+          html += `<th data-key="${key}">${label}<span class="opacity-40 ml-1 text-[10px]">${arrow}</span></th>`;
+        });
+        html += '</tr></thead><tbody>';
+
+        sorted.forEach(r => {
+          if (r.error) {
+            html += `<tr><td class="text-ink">${r.ip}</td><td colspan="6" class="text-red italic">${r.error}</td></tr>`;
+            return;
+          }
+          html += `<tr>
+        <td class="text-ink">${r.ip}</td>
+        <td><span class="score-badge ${scoreClass(r.score)}">${r.score}</span></td>
+        <td class="text-dim">${r.country || '—'}</td>
+        <td class="text-dim">${r.usageType || '—'}</td>
+        <td class="text-dim">${r.isp || '—'}</td>
+        <td class="text-dim">${r.domain || '—'}</td>
+        <td class="text-dim">${r.totalReports ?? '—'}</td>
+      </tr>`;
+        });
+        html += '</tbody></table></div>';
+        resultsArea.innerHTML = html;
+
+        document.querySelectorAll('thead th').forEach(th => {
+          th.addEventListener('click', () => {
+            const key = th.dataset.key;
+            if (sortState.key === key) sortState.dir *= -1;
+            else { sortState.key = key; sortState.dir = 1; }
+            renderTable();
+          });
+        });
+
+        downloadBtn.disabled = false;
+        const flagged = results.filter(r => !r.error && Number(r.score) >= threshold).length;
+        resultsCount.innerHTML = `<b>${results.length}</b> checked · <b>${flagged}</b> ≥ ${threshold} · <b>${filtered.length}</b> shown`;
+      }
+
+      async function checkIp(ip, maxAge) {
+        const url = new URL('/check', window.location.origin);
+        url.searchParams.set('ipAddress', ip);
+        url.searchParams.set('maxAgeInDays', maxAge);
+        const resp = await fetch(url.toString(), {
+          method: 'GET',
+          headers: { 'Accept': 'application/json' }
+        });
+        if (!resp.ok) {
+          let msg = 'HTTP ' + resp.status;
+          try {
+            const j = await resp.json();
+            if (j.errors && j.errors[0]) msg = j.errors[0].detail || msg;
+            else if (j.error) msg = j.error;
+          } catch (e) { }
+          throw new Error(msg);
+        }
+        const data = await resp.json();
+        const d = data.data || {};
+        return {
+          ip,
+          score: d.abuseConfidenceScore ?? null,
+          country: d.countryCode ?? '',
+          usageType: d.usageType ?? '',
+          isp: d.isp ?? '',
+          domain: d.domain ?? '',
+          totalReports: d.totalReports ?? null
+        };
+      }
+
+      function sleep(ms) { return new Promise(res => setTimeout(res, ms)); }
+
+      async function runChecks() {
+        clearError();
+
+        const targets = buildTargetList();
+        if (targets.length === 0) { showError('No IPs to check — fill in a range or paste a list.'); return; }
+        if (targets.length > 500) {
+          showError(`That's ${targets.length} IPs. AbuseIPDB's free tier allows 1,000 requests/day — narrow the range or list before running such a large batch.`);
+          return;
+        }
+
+        const maxAge = parseInt($('maxAge').value, 10) || 30;
+        const delay = Math.max(0, parseInt($('delay').value, 10) || 0);
+
+        results = [];
+        renderTable();
+        running = true;
+        stopRequested = false;
+        runBtn.disabled = true;
+        stopBtn.disabled = false;
+        progressTrack.classList.add('show');
+
+        let corsFailureCount = 0;
+
+        for (let i = 0; i < targets.length; i++) {
+          if (stopRequested) break;
+          const ip = targets[i];
+          statusLine.textContent = `Checking ${ip} (${i + 1}/${targets.length})`;
+          progressFill.style.width = Math.round(((i) / targets.length) * 100) + '%';
+
+          try {
+            const r = await checkIp(ip, maxAge);
+            results.push(r);
+          } catch (err) {
+            const isNetworkErr = err instanceof TypeError;
+            if (isNetworkErr) corsFailureCount++;
+            results.push({ ip, error: isNetworkErr ? 'Blocked / unreachable' : err.message });
+          }
+          renderTable();
+
+          if (corsFailureCount >= 3) {
+            showError(`Every request so far has failed to reach this app's own <code class="field-code">/check</code> endpoint. If you're running this locally, make sure you started it with <code class="field-code">npm start</code> (not just opened the HTML file directly) — the server needs to be running to handle requests.`);
+            break;
+          }
+          if (i < targets.length - 1 && delay > 0) await sleep(delay);
+        }
+
+        progressFill.style.width = '100%';
+        running = false;
+        runBtn.disabled = false;
+        stopBtn.disabled = true;
+        statusLine.textContent = stopRequested ? `Stopped at ${results.length} of ${targets.length}` : `Done — ${results.length} checked`;
+        setTimeout(() => progressTrack.classList.remove('show'), 800);
+      }
+
+      function downloadCsv() {
+        const cols = ['ip', 'score', 'country', 'usageType', 'isp', 'domain', 'totalReports', 'error'];
+        const header = 'IP,AbuseConfidenceScore,Country,UsageType,ISP,Domain,TotalReports,Error';
+        const lines = [header];
+        results.forEach(r => {
+          lines.push(cols.map(c => {
+            const v = r[c];
+            const s = (v === undefined || v === null) ? '' : String(v);
+            return '"' + s.replace(/"/g, '""') + '"';
+          }).join(','));
+        });
+        const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'abuse_report.csv';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
+
+      runBtn.addEventListener('click', runChecks);
+      stopBtn.addEventListener('click', () => { stopRequested = true; });
+      downloadBtn.addEventListener('click', downloadCsv);
+
+      // ================= IP location lookup (shared by "Location tracker" and "My IP") =================
+
+      async function fetchIpLocation(ip) {
+        // ip === '' resolves the caller's own IP via ipapi.co
+        const url = `https://ipapi.co/${ip ? encodeURIComponent(ip) + '/' : ''}json/`;
+        const resp = await fetch(url, { headers: { 'Accept': 'application/json' } });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        if (data.error) throw new Error(data.reason || 'Could not resolve that IP.');
+        return data;
+      }
+
+      function detailsHtml(data) {
+        const rows = [
+          ['IP', data.ip],
+          ['City', data.city || '—'],
+          ['Region', data.region || '—'],
+          ['Country', [data.country_name, data.country_code].filter(Boolean).join(' · ') || '—'],
+          ['Postal code', data.postal || '—'],
+          ['Coordinates', (data.latitude != null && data.longitude != null) ? `${data.latitude}, ${data.longitude}` : '—'],
+          ['Timezone', data.timezone || '—'],
+          ['ISP / Org', data.org || '—'],
+          ['ASN', data.asn || '—']
+        ];
+        return rows.map(([k, v]) =>
+          `<div class="detail-row"><span>${escapeHtml(k)}</span><span>${escapeHtml(v)}</span></div>`
+        ).join('');
+      }
+
+      function mapUrl(lat, lon) {
+        const d = 0.15;
+        const bbox = [lon - d, lat - d, lon + d, lat + d].join(',');
+        return `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&marker=${lat},${lon}`;
+      }
+
+      function reputationHtml(r) {
+        if (r.error) return `<p class="text-red text-[12.5px] mt-2 italic">${escapeHtml(r.error)}</p>`;
+        return `<div class="detail-row mt-1">
+          <span>AbuseIPDB confidence score</span>
+          <span><span class="score-badge ${scoreClass(r.score)}">${r.score}</span></span>
+        </div>
+        <div class="detail-row"><span>Total reports</span><span>${r.totalReports ?? '—'}</span></div>`;
+      }
+
+      // ---- Location tracker page ----
+      const locateBtn = $('locateBtn');
+      const locateIpInput = $('locateIp');
+      const locateErrorBox = $('locateError');
+      const locateResultPanel = $('locateResultPanel');
+      const locateDetails = $('locateDetails');
+      const locateMap = $('locateMap');
+      const locateReputationBtn = $('locateReputationBtn');
+      const locateReputation = $('locateReputation');
+      let locateCurrentIp = null;
+
+      async function runLocate() {
+        const ip = locateIpInput.value.trim();
+        locateErrorBox.classList.remove('show');
+        locateErrorBox.innerHTML = '';
+        locateReputation.innerHTML = '';
+        if (!ip) {
+          locateErrorBox.innerHTML = 'Enter an IP address to look up.';
+          locateErrorBox.classList.add('show');
+          return;
+        }
+        locateBtn.disabled = true;
+        const originalLabel = locateBtn.textContent;
+        locateBtn.textContent = 'Locating…';
+        try {
+          const data = await fetchIpLocation(ip);
+          locateCurrentIp = data.ip;
+          locateDetails.innerHTML = detailsHtml(data);
+          if (data.latitude != null && data.longitude != null) {
+            locateMap.src = mapUrl(data.latitude, data.longitude);
+            locateMap.style.display = 'block';
+          } else {
+            locateMap.style.display = 'none';
+          }
+          locateResultPanel.style.display = 'block';
+        } catch (err) {
+          locateResultPanel.style.display = 'none';
+          locateErrorBox.innerHTML = escapeHtml(err.message);
+          locateErrorBox.classList.add('show');
+        } finally {
+          locateBtn.disabled = false;
+          locateBtn.textContent = originalLabel;
+        }
+      }
+      locateBtn.addEventListener('click', runLocate);
+      locateIpInput.addEventListener('keydown', e => { if (e.key === 'Enter') runLocate(); });
+
+      locateReputationBtn.addEventListener('click', async () => {
+        if (!locateCurrentIp) return;
+        locateReputationBtn.disabled = true;
+        locateReputation.innerHTML = '<p class="text-dim text-[12.5px] mt-2">Checking…</p>';
+        try {
+          const r = await checkIp(locateCurrentIp, 30);
+          locateReputation.innerHTML = reputationHtml(r);
+        } catch (err) {
+          locateReputation.innerHTML = reputationHtml({ error: err.message });
+        } finally {
+          locateReputationBtn.disabled = false;
+        }
+      });
+
+      // ---- My IP page ----
+      const myIpDetails = $('myIpDetails');
+      const myIpError = $('myIpError');
+      const myIpMap = $('myIpMap');
+      const myIpRefreshBtn = $('myIpRefreshBtn');
+      const myIpReputationWrap = $('myIpReputationWrap');
+      const myIpReputationBtn = $('myIpReputationBtn');
+      const myIpReputation = $('myIpReputation');
+      const myIpBadge = $('myIpBadge');
+
+      async function loadMyIp() {
+        myIpError.classList.remove('show');
+        myIpError.innerHTML = '';
+        myIpDetails.innerHTML = emptyStateHtml('Detecting your IP address and location…');
+        myIpReputationWrap.style.display = 'none';
+        myIpReputation.innerHTML = '';
+        myIpMap.style.display = 'none';
+        try {
+          const data = await fetchIpLocation('');
+          myIpData = data;
+          myIpDetails.innerHTML = detailsHtml(data);
+          if (data.latitude != null && data.longitude != null) {
+            myIpMap.src = mapUrl(data.latitude, data.longitude);
+            myIpMap.style.display = 'block';
+          }
+          myIpReputationWrap.style.display = 'block';
+          updateMyIpBadge(data);
+        } catch (err) {
+          myIpDetails.innerHTML = emptyStateHtml('Could not detect your IP.');
+          myIpError.innerHTML = escapeHtml(err.message);
+          myIpError.classList.add('show');
+          myIpBadge.textContent = 'Your IP: unavailable';
+        }
+      }
+
+      function updateMyIpBadge(data) {
+        const loc = [data.city, data.country_name].filter(Boolean).join(', ');
+        myIpBadge.innerHTML = `Your IP: <span class="text-ink">${escapeHtml(data.ip)}</span>` + (loc ? ` · ${escapeHtml(loc)}` : '');
+      }
+
+      myIpRefreshBtn.addEventListener('click', loadMyIp);
+
+      myIpReputationBtn.addEventListener('click', async () => {
+        if (!myIpData) return;
+        myIpReputationBtn.disabled = true;
+        myIpReputation.innerHTML = '<p class="text-dim text-[12.5px] mt-2">Checking…</p>';
+        try {
+          const r = await checkIp(myIpData.ip, 30);
+          myIpReputation.innerHTML = reputationHtml(r);
+        } catch (err) {
+          myIpReputation.innerHTML = reputationHtml({ error: err.message });
+        } finally {
+          myIpReputationBtn.disabled = false;
+        }
+      });
+
+      // Detect the visitor's IP + location on load for the header badge (lightweight, no map/reputation fetch).
+      (async function initBadge() {
+        try {
+          const data = await fetchIpLocation('');
+          myIpData = data;
+          updateMyIpBadge(data);
+        } catch (err) {
+          myIpBadge.textContent = 'Your IP: unavailable';
+        }
+      })();
+    })();
+  </script>
+</body>
+</html>
