@@ -1,6 +1,13 @@
 {
   "buildCommand": "npm run build:css",
   "outputDirectory": "public",
+  "redirects": [
+    {
+      "source": "/check",
+      "destination": "/",
+      "permanent": true
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/(.*)",
